@@ -7,8 +7,9 @@ import torch
 from torch.utils.data import Dataset, DataLoader
 
 from data.utils import load_image, save
-from roma.model import RomaMatcher
+from roma.model import RomaMatcher, extract_blur_map
 from roma.data_module import SIFMatchDataModule
+from roma.depth import flow_to_depth
 from romatch.utils.utils import get_tuple_transform_ops
 
 
@@ -45,28 +46,30 @@ def _to_device(obj, device):
 def iterate_dataset(paths, ids, batch_size, out_paths, data,
                     pairing_master_band='Rad757', clahe=False,
                     module=None, ckpt_path=None, device=None,
-                    num_workers=2, roma_config=None, **kwargs):
+                    num_workers=2, roma_config=None, mb_paths=None,
+                    depth_paths=None, depth_estimator=None,
+                    proj_mat_paths=None, **kwargs):
 
     if roma_config is None:
         roma_config = dict()
 
     weights = roma_config.get('ckpt', None)
 
+    write_depth = depth_estimator is not None
+
     # ---- Device auflösen ----
-    print('DEVCE', device)
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     else:
         device = torch.device(device)
-    print(f'Running RoMa on {device}')
-
+    
     # ---- Matcher bauen + auf Device verschieben ----
     if module is not None:
         module = module.to(device)
         module.device_ = device
         matcher = RomaMatcher(module, device=device, symmetric=False, **kwargs)
     elif weights:
-        matcher = RomaMatcher.from_checkpoint(weights, device=device, **kwargs)
+        matcher = RomaMatcher.from_checkpoint(weights, device=device, **kwargs, **roma_config)
         matcher.module = matcher.module.to(device)
         matcher.module.device_ = device
         matcher.device = device
@@ -79,7 +82,7 @@ def iterate_dataset(paths, ids, batch_size, out_paths, data,
     clahe = matcher.clahe
     on_matched = matcher.on_matched
 
-    print(f'RUNNING ROMA WITH clahe={clahe} and on_matched={on_matched}')
+    print(f'RUNNING ROMA WITH clahe={clahe} and on_matched={on_matched} on {device}.')
 
     roma = matcher.module.roma
     upsample_preds = bool(roma.upsample_preds)
@@ -117,7 +120,6 @@ def iterate_dataset(paths, ids, batch_size, out_paths, data,
                     remove.append(res['idx'])
                     continue
                 
-                print(res['idx'], data[res['idx']].get('FAILURE', 'none'))
                 out = out_paths[res['idx']]
 
                 if res['is_757_master']:
@@ -130,6 +132,20 @@ def iterate_dataset(paths, ids, batch_size, out_paths, data,
                 rad760_w[mask760_w] = np.nan
                 rad757_w[mask757_w] = np.nan
                 save([rad760_w, rad757_w], out)
+
+                # ── Blur-Map speichern, formatgleich zum traditionellen Pfad ──
+                if mb_paths is not None and matcher.module.blur_head is not None:
+                    motion_blur = extract_blur_map(
+                        res['blur']['blur_len'], res['blur']['blur_ang'],
+                        ref_orig=rad757_w, warp_mode=matcher.warp_mode)   # (2, H, W)
+                    motion_blur = motion_blur.cpu().numpy()
+                    save([motion_blur], [mb_paths[res['idx']]])
+
+                if write_depth:
+                    H_inv = np.linalg.inv(np.load(proj_mat_paths[res['idx']]))
+                    depth = flow_to_depth(res['flow'], H_inv, **depth_estimator, image_shape=res['ref'].shape[:2])
+                    save([depth], [depth_paths[res['idx']]])
+                    data[res['idx']]['Depth'] = depth_paths[res['idx']]  # ← path, like Rad757/Rad760
 
                 data[res['idx']]['Rad760'] = out[0]
                 data[res['idx']]['Rad757'] = out[1]

@@ -1,0 +1,8 @@
+defaults:
+  - default
+
+sharpness_min_pct: 25
+
+train_dir: null
+val_dir: null
+

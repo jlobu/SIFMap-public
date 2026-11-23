@@ -53,6 +53,13 @@ reflectance_calibration:
 
 mask: null
 
+
+stereo:
+  baseline_m: 0.068        # metric baseline between 757/760 cameras
+  R: null                  # null → identity (cameras assumed parallel)
+
+
+
 # Integration Times
 integration_times:
   "760": 70

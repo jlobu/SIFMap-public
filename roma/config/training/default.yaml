@@ -1,5 +1,6 @@
 amp_dtype: float32
 lora_cfg: null
+train_params: null
 patience: 10
 min_delta: 1.0e-4
 lr: 5e-5
@@ -15,8 +16,10 @@ mlflow_experiment: test
 accelerator: null
 init_from: null
 resume_from: null
+freeze_roma: false
 
 loss:
+  loss_bidirectional: true
   loss_type: pixel            # pixel | gradient | blur_robust | ssim | mixed
   norm_mode: global           # global | local | none
   local_norm_window: 32
@@ -27,9 +30,12 @@ loss:
   w_gradient: 0.0
   w_ssim: 0.0
   w_blur: 0.0
+  w_blur_reg: 0.0
+  w_blur_sm_reg: 0.0
   cert_supervision: floor     # floor | cycle | both | none
   multi_scale: false
   coarse_scale: 16
   w_gen_cons: 0.0
   w_gen_var: 0.0
   gen_var_floor: 0.1
+  channel_gen_loss: false

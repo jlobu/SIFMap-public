@@ -1,10 +1,21 @@
 coarse_res: 560
 upsample_size: 1024
-clahe: true
+
+clahe: false
 symmetric: false
 on_matched: true
-warp_mode: 'bicubic'
+warp_mode: 'bilinear'
 
-channel_mode: replicate   # "replicate" | "learned"
+channel_mode: replicate   # "replicate" | "learned" | "additive"
 gen_base_ch: 32
 gen_depth: 4
+gen_residual_scale: 1
+gen_target_only: false
+
+blur_head: false
+blur_head_depth: 3
+blur_head_hidden: 64
+blur_head_sigma: 0
+max_blur: 10
+max_omega: 0.3
+

@@ -202,32 +202,33 @@ def save(arrs, filnames, save_with='tif', dtype=None, cast_to_int=True):
     for arr, fil in zip(arrs, filnames):
         os.makedirs(os.path.dirname(fil), exist_ok=True)
 
+        if save_with == 'npy':
+            # npy stores raw arrays (float, NaN preserved) — never int-cast,
+            # never NaN-substituted. Used for features/points/HtMat/motion-blur.
+            if dtype is not None:
+                np.save(fil, arr.astype(dtype), allow_pickle=True)
+            else:
+                np.save(fil, arr, allow_pickle=True)
+            continue
+
+        # ── tif / cv2: quantized storage ────────────────────────────────────
         if cast_to_int:
             mask = np.isnan(arr)
+            arr = arr.copy()
             arr[mask] = 0
             arr = cast_to_int_type(arr * 1000)
             arr[mask] = np.iinfo(np.int16).min
 
-        if np.issubdtype(arr.dtype, np.floating) and np.any(np.isnan(arr)):
+        elif np.issubdtype(arr.dtype, np.floating) and np.any(np.isnan(arr)):
             arr = arr.copy()
             arr[np.isnan(arr)] = -9999
 
-        if save_with == 'npy':
-            if dtype is not None:
-                np.save(fil, arr.astype(dtype), allow_pickle=False)
-
-            else:
-                np.save(fil, arr, allow_pickle=False)
-
-        elif save_with == 'cv2':
+        if save_with == 'cv2':
             cv2.imwrite(fil, arr)
-
         elif save_with == 'tif':
             if dtype is not None:
                 arr = arr.astype(dtype)
-
             io.imsave(fil, arr)
-
         else:
             raise ValueError(f'"{save_with}" is not a valid save_with argument')
 

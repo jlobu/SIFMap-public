@@ -1,0 +1,15 @@
+defaults:
+  - default
+
+train_stage: ['1', '2', '4']
+mlflow_experiment: finetune_out
+
+loss:
+  loss_bidirectional: false
+  loss_type: mixed
+  norm_mode: local
+  local_norm_window: 32
+  gradient_kernel: 5
+  w_pixel: 0.5
+  w_gradient: 0.5
+  w_ssim: 0.0

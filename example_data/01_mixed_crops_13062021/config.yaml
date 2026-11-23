@@ -19,11 +19,12 @@ sensor_calibration_config: 'sensor_calib.yaml'
 preprocessing_params:
   load_data: false
   load_features: false
+  write_nonmatched: false
   keep_data_in_memory: false
-  ransac_residual_threshold: 0.5
+  pairing_ransac_residual_threshold: 0.5
   pairing_min_samples: 30
   pairing_transform_type: 'projective'
-  interpolation_method: 'linear'
+  pairing_interpolation_method: 'linear'
 
 
 registration_params:

@@ -25,16 +25,17 @@ preprocessing_params:
   load_data: false
   load_features: false
   write: true
+  write_nonmatched: false
   keep_data_in_memory: false
-  ransac_residual_threshold: 1
+  pairing_ransac_residual_threshold: 1
   pairing_min_samples: 16
   pairing_transform_type: 'projective'
   pairing_master_band: 'Rad757'
   pairing_optical_flow_refinement: 'farneback'
   pairing_motion_blur_estimation: false
-  interpolation_method: 'cubic'
-  pairing_rescale_interpolation_method: null
+  pairing_interpolation_method: 'cubic'
   pairing_pad_aligned_channels: false
+  pairing_depth_estimation: false
   sif_computation_method: 'fld'
   radiance_gaussian_blur:
     '760': null
@@ -86,11 +87,10 @@ parallel_params:
   do_parallel: true
   n_processes: 32
   n_threads: 24
-  
 
-roma_params: 
+
+roma_params:
   ckpt: null
-
 
 vis_params:
   run: true

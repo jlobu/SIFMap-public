@@ -74,14 +74,19 @@ def main(cfg):
         upsample_res=cfg.model.upsample_size,
         amp_dtype=cfg.training.amp_dtype,
         use_lora=cfg.training.use_lora,
+        train_params=cfg.training.train_params,
         lora_cfg=OmegaConf.to_container(cfg.training.lora_cfg,
                                         resolve=True) if cfg.training.lora_cfg is not None else dict(),
         on_matched=cfg.model.on_matched,
         # ── Channel-Generator ──
+        channel_gen_loss=loss_cfg.get('channel_gen_loss', False),
         channel_mode=channel_mode,
         gen_base_ch=cfg.model.get("gen_base_ch", 32),
         gen_depth=cfg.model.get("gen_depth", 4),
+        gen_residual_scale=cfg.model.get("gen_residual_scale", 1),
+        gen_target_only=cfg.model.get("gen_target_only", False),
         # ── Loss-Optionen (Fallbacks = Original) ──
+        loss_bidirectional=loss_cfg.get('loss_bidirectional', True),
         loss_type=loss_cfg.get("loss_type", "pixel"),
         norm_mode=loss_cfg.get("norm_mode", "global"),
         local_norm_window=loss_cfg.get("local_norm_window", 32),
@@ -92,6 +97,8 @@ def main(cfg):
         w_gradient=loss_cfg.get("w_gradient", 0.0),
         w_ssim=loss_cfg.get("w_ssim", 0.0),
         w_blur=loss_cfg.get("w_blur", 0.0),
+        w_blur_reg=loss_cfg.get('w_blur_reg', 0.0),
+        w_blur_sm_reg=loss_cfg.get('w_blur_sm_reg', 0.0),
         cert_supervision=loss_cfg.get("cert_supervision", "floor"),
         multi_scale=loss_cfg.get("multi_scale", False),
         coarse_scale=loss_cfg.get("coarse_scale", 16),
@@ -99,6 +106,13 @@ def main(cfg):
         w_gen_cons=loss_cfg.get("w_gen_cons", 0.0),
         w_gen_var=loss_cfg.get("w_gen_var", 0.0),
         gen_var_floor=loss_cfg.get("gen_var_floor", 0.1),
+        blur_head=cfg.model.get('blur_head', False),
+        max_blur=cfg.model.get('max_blur', 10),
+        max_omega=cfg.model.get('max_omega', 10),
+        blur_head_depth=cfg.model.get('blur_head_depth', 3),
+        blur_head_hidden=cfg.model.get('blur_head_hidden', 64),
+        blur_head_sigma=cfg.model.get('blur_head_sigma', 0),
+        freeze_roma=cfg.training.get('freeze_roma', False)
     )
 
     # 5. Resume / Init-from-checkpoint
@@ -106,8 +120,19 @@ def main(cfg):
     init_from = cfg.training.get("init_from", None)
 
     if init_from:
-        module = RoMaFinetuneModule.load_from_checkpoint(init_from, weights_only=False)
+        ckpt = torch.load(init_from, map_location="cpu", weights_only=False)
+        state = ckpt.get("state_dict", ckpt)
+        missing, unexpected = module.load_state_dict(state, strict=False)
+        print(f"[init_from] {len(missing)} missing (kept at init), "
+              f"{len(unexpected)} unexpected (ignored)")
+        for k in missing:
+            print("   missing:", k)
+        for k in unexpected:
+            print("   unexpected:", k)
         module.lr = cfg.training.lr  # allow LR override without touching hparams
+
+        #module = RoMaFinetuneModule.load_from_checkpoint(init_from, weights_only=False)
+        #module.lr = cfg.training.lr  # allow LR override without touching hparams
 
     roma = module.roma
     upsample_preds = bool(roma.upsample_preds)
@@ -165,7 +190,7 @@ def main(cfg):
         log_every_n_steps=10,
         check_val_every_n_epoch=cfg.training.val_every,
     )
-    trainer.fit(module, datamodule=dm, ckpt_path=resume_from)
+    trainer.fit(module, datamodule=dm, ckpt_path=resume_from, weights_only=False)
 
     print('Run slug :', run_slug)
     print('Run ID   :', run_id)

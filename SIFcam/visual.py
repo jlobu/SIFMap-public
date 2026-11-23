@@ -27,7 +27,7 @@ from os.path import basename as pbasename
 from SIFcam.data import SIFcam
 from data.utils import timeit, run_jobs, chunk_list, estimate_array_size, write_tif, safe_cast, \
     is_sparse, densify, numba_in_polygon, bicubic_interpolation, bilinear_interpolation, nearest_neighbor_interpolation,\
-    modify_attribute, profile
+    modify_attribute, profile, load_image
 from match.utils import interpolation_flags_CV2
 
 from matplotlib.colors import hsv_to_rgb, ListedColormap
@@ -61,8 +61,10 @@ def visualize(data, HGlobal, products, aggregation_methods, create_individual_vr
 
     """
     # load images and SIF data to memory
-    SIF_list, Ref757_list, Ref760_list = load_data(data)
+    SIF_list, Ref757_list, Ref760_list, Depth_list = load_data(data)
     products_ = dict(sif=SIF_list, ref757=Ref757_list, ref760=Ref760_list)
+    if Depth_list is not None:
+        products_['depth'] = Depth_list
     products = dict([p for p in products_.items() if p[0].lower() in products])
 
     # visualize the final mosaic (map), using mean and pixel from closest to the image center
@@ -75,11 +77,16 @@ def visualize(data, HGlobal, products, aggregation_methods, create_individual_vr
         for i, (h, info) in enumerate(zip(HGlobal, data.images)):
             shifted_transform = np.matmul(glob_trfm, np.linalg.inv(h))
 
-            create_output_tifs(dict(Fluo=SIF_list[i].copy(), 
-                                    Refl757=Ref757_list[i].copy(), 
-                                    Refl760=Ref760_list[i].copy()),
-                                projective_matrix=shifted_transform,
-                                output=pjoin(out_dir, 'single_acq_' + info['id'])) 
+            single = dict(Fluo=SIF_list[i].copy(),
+                          Refl757=Ref757_list[i].copy(),
+                          Refl760=Ref760_list[i].copy())
+
+            if Depth_list is not None:
+                single['Depth'] = Depth_list[i].copy()
+
+            create_output_tifs(single, projective_matrix=shifted_transform,
+                               output=pjoin(out_dir, 'single_acq_' + info['id']))
+
 
     quick_look_dir = pjoin(data.data.result_path, 'quick_looks')
     os.makedirs(quick_look_dir, exist_ok=True)
@@ -142,6 +149,10 @@ def plot_and_save(aggregates, result_path, tif_dtype=np.int16):
 
         else:
             if 'closest_dist' == key:
+                arr.append(safe_cast(val * 10, tif_dtype, -9999))
+                band_names.append(f'{key} * 10')
+
+            elif 'depth' in key:
                 arr.append(safe_cast(val * 10, tif_dtype, -9999))
                 band_names.append(f'{key} * 10')
 
@@ -490,55 +501,31 @@ def images_to_common_shape(images):
  
 
 def load_data(data):
-    """
-        This function loads image and SIF data to show them as map
-    Args:
-        data (): Data structure to keep correspondences data
-        among successfully matched image pairs
+    """Load SIF / reflectance / depth products for each image, as maps of common shape."""
+    SIF_list, Ref757_list, Ref760_list, Depth_list = [], [], [], []
 
-    Returns:
-        list of image and SIF data
-    """
-    SIF_list = []
-    Ref757_list = []
-    Ref760_list = []
-    images = data.images
-    for i, img in enumerate(images):
-        if type(img['Fluo']) is str:
-            fluo = SIFcam._load(img['Fluo']).squeeze()
+    def _get(val):
+        if val is None:
+            return None
+        return load_image(val).squeeze() if isinstance(val, str) else val.squeeze()
 
-        elif img['Fluo'] is not None:
-            fluo = img['Fluo'].squeeze()
-
-        else:
+    for img in data.images:
+        fluo, ref757, ref760 = _get(img['Fluo']), _get(img['Refl757']), _get(img['Refl760'])
+        depth = _get(img.get('Depth'))
+        if fluo is None or ref757 is None or ref760 is None:
             continue
-
-        if type(img['Refl757']) is str:
-            ref757 = SIFcam._load(img['Refl757']).squeeze()
-
-        elif img['Refl757'] is not None:
-            ref757 = img['Refl757'].squeeze()
-
-        else:
-            continue
-
-        if type(img['Refl760']) is str:
-            ref760 = SIFcam._load(img['Refl760']).squeeze()
-
-        elif img['Refl760'] is not None:
-            ref760 = img['Refl760'].squeeze()
-        
-        else:
-            continue
-
+        SIF_list.append(fluo)
         Ref757_list.append(ref757)
         Ref760_list.append(ref760)
-        SIF_list.append(fluo)
+        Depth_list.append(depth)   # may be None
 
-    return (images_to_common_shape(SIF_list), 
-		    images_to_common_shape(Ref757_list),
-		    images_to_common_shape(Ref760_list))
+    depth = (images_to_common_shape(Depth_list)
+             if all(d is not None for d in Depth_list) else None)
 
+    return (images_to_common_shape(SIF_list),
+            images_to_common_shape(Ref757_list),
+            images_to_common_shape(Ref760_list),
+            depth)
 
 def get_discrete_colormap(arr, max_colors=1000, hue_offset=0.05, seed=42):
     # Get unique values from the array
@@ -691,68 +678,3 @@ def create_output_tifs(inputs, projective_matrix, output, interpolation_method='
     transform = from_origin(x_min, y_min, 1, 1) 
     write_tif(pjoin(pdirname(output), 'reprojected_' + pbasename(output) + '.tif'),
               warped_image, band_names=list(inputs.keys()), dtype=rio.int16, transform=transform)
-
-
-def create_output_tifs_with_gdal(*input_paths, projective_matrix, output, transform, to_tif=False):
-    """
-    Creates a VRT file with three bands from three TIFF files, applying the same projective transformation.
-    
-    Parameters:
-    - file1, file2, file3: paths to the three input TIFF files (each representing a channel)
-    - projective_matrix: a 3x3 numpy array representing the projective transformation matrix
-    - output_vrt: path to the output VRT file
-    
-    Example of projective_matrix: np.array([[a, b, c], [d, e, f], [g, h, i]])
-    """
-    # Ensure the projective matrix is a 3x3 numpy array
-    projective_matrix = np.array(projective_matrix)
-    
-    input_paths = list(input_paths)
-    rel_input_paths = [os.path.relpath(p, pdirname(output)) for p in input_paths]
-    
-    #_tmp_vrt = pjoin(pdirname(output_vrt), f'_combined_{pbasename(output_vrt)}')[:-4] + '.tif'
-    vrt_command = [
-            'gdalbuildvrt',
-            '-separate', 
-            output + '.vrt'
-    ] + rel_input_paths
-    
-    run_utils.run(vrt_command,
-                  stdout=subprocess.DEVNULL,  # Suppress stdout
-                  stderr=subprocess.PIPE,  # Capture stderr
-                  check=True,
-                  cwd=pdirname(output))
-
-    tree = ET.parse(output + '.vrt')
-    tree = modify_attribute(tree, 'SourceFilename', 'relativeToVRT', '1')
-    tree.write(output + '.vrt')
-
-    if to_tif:
-        vrt_command = [
-                'gdal_translate',
-                output + '.vrt',
-                output + '.tif'
-            ]
-
-        run_utils.run(vrt_command,
-                      stdout=subprocess.DEVNULL,  # Suppress stdout
-                      stderr=subprocess.PIPE,  # Capture stderr
-                      check=True,
-                      cwd=pdirname(output))
-
-        os.remove(output + '.vrt')
-
-    with rasterio.open(output + '.vrt') as src:
-        image = src.read()         
-        height, width = image.shape[1], image.shape[2]
-         
-        warped_image = cv2.warpPerspective(image, transform, (width, height), 
-                                           flags=interpolation_flags_CV2[pairing_rescale_interpolation_method],
-                                           borderMode=cv2.BORDER_REPLICATE)
-        
-        # Now, save the transformed image
-        with rasterio.open(pjoin(pdirname(output), 'reprojected_' + pbasename(output) + '.tif'), 'w', 
-                           driver='GTiff', count=warped_image.shape[0],
-                           dtype=warped_image.dtype, width=width, height=height) as dst:
-            dst.write(warped_image)
- 

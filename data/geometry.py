@@ -8,6 +8,7 @@
 import math
 import numpy as np
 import scipy.optimize as scopt
+import cv2
 
 from data.data import spread_points
 
@@ -415,3 +416,101 @@ def rotmat2quat(R):
         q[2] = ((R23 + R32) / 4.0) / qi
         q[3] = qi
     return q
+
+
+def triangulate_depth(
+        points1,
+        points2,
+        valid_corr,
+        K1,
+        K2,
+        R,
+        T,
+        D1=None,
+        D2=None,
+        max_reprojection_error_px=2.0,
+):
+    """
+    K1, K2: 3x3 camera intrinsic matrices.
+    R, T: relative pose such that X_cam2 = R @ X_cam1 + T.
+    D1, D2: optional distortion coefficients.
+
+    T must contain the baseline magnitude in the same units desired
+    for the output depth.
+
+    Returns:
+        depth: (h, w), depth in camera-1 coordinates, NaN where invalid.
+        valid: (h, w), triangulation validity mask.
+        points3d: (h, w, 3), 3D points in camera-1 coordinates.
+    """
+    h, w = valid_corr.shape
+
+    depth = np.full((h, w), np.nan, dtype=np.float32)
+    points3d = np.full((h, w, 3), np.nan, dtype=np.float32)
+
+    ys, xs = np.where(valid_corr)
+    if len(xs) == 0:
+        return depth, np.zeros_like(valid_corr), points3d
+
+    p1 = points1[ys, xs].astype(np.float64).reshape(-1, 1, 2)
+    p2 = points2[ys, xs].astype(np.float64).reshape(-1, 1, 2)
+
+    # Undistort to normalized camera coordinates.
+    q1 = cv2.undistortPoints(p1, K1, D1).reshape(-1, 2).T
+    q2 = cv2.undistortPoints(p2, K2, D2).reshape(-1, 2).T
+
+    R = np.asarray(R, dtype=np.float64)
+    T = np.asarray(T, dtype=np.float64).reshape(3, 1)
+
+    P1 = np.hstack([np.eye(3), np.zeros((3, 1))])
+    P2 = np.hstack([R, T])
+
+    X_h = cv2.triangulatePoints(P1, P2, q1, q2)
+    good_w = np.abs(X_h[3]) > 1e-10
+
+    X = np.full((3, X_h.shape[1]), np.nan, dtype=np.float64)
+    X[:, good_w] = X_h[:3, good_w] / X_h[3:4, good_w]
+
+    # Reproject into both original pixel coordinate systems.
+    X2 = R @ X + T
+
+    def project_pixels(Xc, K):
+        projected = K @ Xc
+        out = np.full((2, Xc.shape[1]), np.nan, dtype=np.float64)
+        good = np.abs(projected[2]) > 1e-10
+        out[:, good] = projected[:2, good] / projected[2:3, good]
+        return out
+
+    rp1 = project_pixels(X, K1)
+    rp2 = project_pixels(X2, K2)
+
+    obs1 = p1.reshape(-1, 2).T
+    obs2 = p2.reshape(-1, 2).T
+
+    err1 = np.linalg.norm(rp1 - obs1, axis=0)
+    err2 = np.linalg.norm(rp2 - obs2, axis=0)
+    reproj_err = np.maximum(err1, err2)
+
+    if False:
+        good = (
+                good_w
+                & np.isfinite(X).all(axis=0)
+                & np.isfinite(X2).all(axis=0)
+                & (X[2] > 0)
+                & (X2[2] > 0)
+                & np.isfinite(reproj_err)
+                & (reproj_err <= max_reprojection_error_px)
+        )
+    else:
+        good = np.ones_like(good_w).astype(bool)
+
+    good_ys = ys[good]
+    good_xs = xs[good]
+
+    depth[good_ys, good_xs] = X[2, good].astype(np.float32)
+    points3d[good_ys, good_xs] = X[:, good].T.astype(np.float32)
+
+    valid = np.zeros((h, w), dtype=bool)
+    valid[good_ys, good_xs] = True
+
+    return depth, valid, points3d

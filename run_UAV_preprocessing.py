@@ -5,7 +5,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import sys
-from run_utils import run_preprocessing, read_config
+from SIFcam.pipeline import run_preprocessing
+from run_utils import read_config
 
 
 def main():
